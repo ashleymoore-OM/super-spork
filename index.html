@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Random Number Generator</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #0f0f1a;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      overflow: hidden;
+    }
+
+    canvas#fireworks {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .card {
+      position: relative;
+      z-index: 1;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 24px;
+      padding: 56px 64px;
+      text-align: center;
+      backdrop-filter: blur(12px);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+      min-width: 340px;
+    }
+
+    h1 {
+      color: #e0e0f0;
+      font-size: 1.2rem;
+      font-weight: 500;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      margin-bottom: 40px;
+      opacity: 0.7;
+    }
+
+    .number-display {
+      font-size: 7rem;
+      font-weight: 700;
+      color: #ffffff;
+      line-height: 1;
+      margin-bottom: 12px;
+      min-height: 112px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: color 0.3s;
+    }
+
+    .number-display.fireworks-range {
+      color: #ff4444;
+      text-shadow: 0 0 32px rgba(255, 68, 68, 0.8), 0 0 64px rgba(255, 68, 68, 0.4);
+    }
+
+    .range-hint {
+      font-size: 0.8rem;
+      color: rgba(255, 255, 255, 0.35);
+      margin-bottom: 48px;
+      height: 20px;
+      transition: opacity 0.3s;
+    }
+
+    .range-hint.visible {
+      color: #ff8888;
+      opacity: 1;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      background: linear-gradient(135deg, #22c55e, #16a34a);
+      color: #ffffff;
+      border: none;
+      border-radius: 50px;
+      padding: 16px 40px;
+      font-size: 1.1rem;
+      font-weight: 600;
+      cursor: pointer;
+      letter-spacing: 0.04em;
+      box-shadow: 0 4px 20px rgba(34, 197, 94, 0.4);
+      transition: transform 0.15s, box-shadow 0.15s, background 0.15s;
+      user-select: none;
+    }
+
+    .btn:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 28px rgba(34, 197, 94, 0.55);
+    }
+
+    .btn:active {
+      transform: translateY(0px) scale(0.97);
+      box-shadow: 0 2px 12px rgba(34, 197, 94, 0.3);
+    }
+
+    .btn svg {
+      width: 20px;
+      height: 20px;
+    }
+
+    @keyframes pop-in {
+      0%   { transform: scale(0.6); opacity: 0; }
+      70%  { transform: scale(1.12); }
+      100% { transform: scale(1);   opacity: 1; }
+    }
+
+    .pop {
+      animation: pop-in 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+    }
+
+    @keyframes roll {
+      0%   { opacity: 0.3; }
+      100% { opacity: 1;   }
+    }
+  </style>
+</head>
+<body>
+
+<canvas id="fireworks"></canvas>
+
+<div class="card">
+  <h1>Random Number</h1>
+  <div class="number-display" id="numDisplay">—</div>
+  <div class="range-hint" id="rangeHint">60–70: Red fireworks!</div>
+  <button class="btn" id="goBtn" onclick="generate()">
+    <svg viewBox="0 0 24 24" fill="currentColor">
+      <path d="M8 5v14l11-7z"/>
+    </svg>
+    Let's Go
+  </button>
+</div>
+
+<script>
+  /* ── Fireworks engine ─────────────────────────── */
+  const canvas  = document.getElementById('fireworks');
+  const ctx     = canvas.getContext('2d');
+  let   running = false;
+  let   rafId   = null;
+  const particles = [];
+
+  function resize() {
+    canvas.width  = window.innerWidth;
+    canvas.height = window.innerHeight;
+  }
+  resize();
+  window.addEventListener('resize', resize);
+
+  function randomBetween(a, b) { return a + Math.random() * (b - a); }
+
+  function spawnBurst(x, y) {
+    const count = 80 + Math.floor(Math.random() * 40);
+    for (let i = 0; i < count; i++) {
+      const angle  = (Math.PI * 2 * i) / count + randomBetween(-0.15, 0.15);
+      const speed  = randomBetween(2.5, 9);
+      const hue    = randomBetween(0, 20); // reds/oranges
+      particles.push({
+        x, y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        alpha: 1,
+        decay: randomBetween(0.012, 0.022),
+        size:  randomBetween(2.5, 5),
+        hue,
+        gravity: 0.12,
+        trail: [],
+      });
+    }
+  }
+
+  function spawnRocket() {
+    const x = randomBetween(canvas.width * 0.15, canvas.width * 0.85);
+    spawnBurst(x, randomBetween(canvas.height * 0.1, canvas.height * 0.45));
+  }
+
+  let burstTimer = 0;
+
+  function tick(ts) {
+    if (!running) return;
+
+    ctx.fillStyle = 'rgba(15, 15, 26, 0.18)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Spawn new bursts on a timer
+    if (ts - burstTimer > 420) {
+      spawnRocket();
+      if (Math.random() < 0.4) spawnRocket(); // double burst sometimes
+      burstTimer = ts;
+    }
+
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.trail.push({ x: p.x, y: p.y, alpha: p.alpha });
+      if (p.trail.length > 6) p.trail.shift();
+
+      p.x  += p.vx;
+      p.y  += p.vy;
+      p.vy += p.gravity;
+      p.vx *= 0.98;
+      p.vy *= 0.98;
+      p.alpha -= p.decay;
+
+      if (p.alpha <= 0) { particles.splice(i, 1); continue; }
+
+      // Trail
+      for (let t = 0; t < p.trail.length; t++) {
+        const tp = p.trail[t];
+        const tAlpha = (t / p.trail.length) * p.alpha * 0.4;
+        ctx.beginPath();
+        ctx.arc(tp.x, tp.y, p.size * 0.5, 0, Math.PI * 2);
+        ctx.fillStyle = `hsla(${p.hue}, 100%, 60%, ${tAlpha})`;
+        ctx.fill();
+      }
+
+      // Particle
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+      ctx.fillStyle = `hsla(${p.hue}, 100%, 65%, ${p.alpha})`;
+      ctx.fill();
+
+      // Glow
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size * 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = `hsla(${p.hue}, 100%, 65%, ${p.alpha * 0.15})`;
+      ctx.fill();
+    }
+
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function startFireworks() {
+    if (running) return;
+    running   = true;
+    burstTimer = 0;
+    particles.length = 0;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    spawnRocket();
+    spawnRocket();
+    rafId = requestAnimationFrame(tick);
+    setTimeout(stopFireworks, 5000);
+  }
+
+  function stopFireworks() {
+    running = false;
+    if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    // Fade canvas out
+    let a = 1;
+    function fadeOut() {
+      ctx.fillStyle = `rgba(15, 15, 26, 0.08)`;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      if (particles.length > 0) {
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i];
+          p.x  += p.vx;
+          p.y  += p.vy;
+          p.vy += p.gravity;
+          p.alpha -= 0.03;
+          if (p.alpha <= 0) { particles.splice(i, 1); continue; }
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          ctx.fillStyle = `hsla(${p.hue}, 100%, 65%, ${p.alpha})`;
+          ctx.fill();
+        }
+        requestAnimationFrame(fadeOut);
+      } else {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+    }
+    requestAnimationFrame(fadeOut);
+  }
+
+  /* ── Number generator ─────────────────────────── */
+  const display   = document.getElementById('numDisplay');
+  const rangeHint = document.getElementById('rangeHint');
+  let   rolling   = false;
+
+  function generate() {
+    if (rolling) return;
+    rolling = true;
+
+    // Stop any active fireworks before a new roll
+    if (running) stopFireworks();
+
+    // Reset styles
+    display.classList.remove('fireworks-range', 'pop');
+    rangeHint.classList.remove('visible');
+
+    const final = 1 + Math.floor(Math.random() * 100);
+    let   ticks = 0;
+    const totalTicks = 22;
+
+    const interval = setInterval(() => {
+      ticks++;
+      const fake = 1 + Math.floor(Math.random() * 100);
+      display.textContent = fake;
+
+      if (ticks >= totalTicks) {
+        clearInterval(interval);
+        display.textContent = final;
+
+        void display.offsetWidth; // reflow to restart animation
+        display.classList.add('pop');
+
+        if (final >= 60 && final <= 70) {
+          display.classList.add('fireworks-range');
+          rangeHint.classList.add('visible');
+          startFireworks();
+        }
+
+        rolling = false;
+      }
+    }, 55);
+  }
+</script>
+</body>
+</html>
